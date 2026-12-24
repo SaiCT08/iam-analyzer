@@ -450,6 +450,17 @@ def test_what_the_file_doesnt_know_isnt_reported():
     assert principals(default, Users={"u": {"Policies": ["P"]}}) == []
 
 
+def test_a_variable_before_an_arns_fifth_colon_isnt_reported():
+    # How AWS matches one isn't known, and the evaluator refuses what its statement could decide,
+    # so nothing says it matches nothing for a role.
+    roles = {"Effect": "Allow", "Action": "iam:GetRole",
+             "Resource": "arn:aws:iam::${aws:username}:role/*"}
+    assert principals(roles, Roles={"r": {"Policies": ["P"]}}) == []
+    # Without one, it is.
+    roles["Resource"] = "arn:aws:iam::111122223333:role/${aws:username}"
+    assert [f.subjects for f in principals(roles, Roles={"r": {"Policies": ["P"]}})] == [("role/r",)]
+
+
 def test_a_boundary_is_read_for_its_principals():
     [finding] = principals({"Effect": "Allow", "Action": "s3:GetObject", "Resource": HOME},
                            Roles={"r": {"PermissionsBoundary": "P"}})

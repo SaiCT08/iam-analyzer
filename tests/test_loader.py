@@ -232,17 +232,17 @@ def test_policy_variables_are_plain_text_without_version_2012_10_17(version):
             PolicyParseError,
             "p statement 0: 'Resource': malformed policy variable",
         ),
-        # AWS only allows variables in the resource part of an ARN, after the fifth colon.
+        # AWS only allows variables in an ARN.
         (
-            {**READ, "Resource": "arn:aws:iam::${aws:PrincipalAccount}:user/x"},
+            {**READ, "Resource": "${aws:username}"},
             PolicyParseError,
-            "after the fifth colon",
+            "^p statement 0: 'Resource' entry '\\$\\{aws:username\\}': policy variables can only "
+            "be used in an ARN$",
         ),
-        ({**READ, "Resource": "${aws:username}"}, PolicyParseError, "after the fifth colon"),
         (
-            {"Effect": "Allow", "Action": "s3:GetObject", "NotResource": "arn:aws:s3:${*}::b"},
+            {"Effect": "Allow", "Action": "s3:GetObject", "NotResource": "home/${*}"},
             PolicyParseError,
-            "'NotResource' entry 'arn:aws:s3:\\$\\{\\*\\}::b': policy variables can only be used",
+            "'NotResource' entry 'home/\\$\\{\\*\\}': policy variables can only be used in an ARN",
         ),
         ({**READ, "Action": "s3:${aws:username}"}, PolicyParseError, "can't be used in actions"),
     ],
@@ -250,6 +250,26 @@ def test_policy_variables_are_plain_text_without_version_2012_10_17(version):
 def test_invalid_policy_variables_are_refused(statement, error, message):
     with pytest.raises(error, match=message):
         parse_policy({"Version": "2012-10-17", "Statement": [statement]}, name="p")
+
+
+@pytest.mark.parametrize("key", ["Resource", "NotResource"])
+@pytest.mark.parametrize(
+    "resource",
+    [
+        "arn:*:kms:*:${aws:PrincipalAccount}:key/*",  # an AWS managed policy's
+        "arn:aws:iam::${aws:PrincipalAccount}:user/x",
+        "arn:aws:s3:${*}::b",  # ${*}, ${?} and ${$} go where variables do
+    ],
+)
+def test_a_variable_before_an_arns_fifth_colon_loads(key, resource):
+    # AWS's docs say a variable can't be used there, but an AWS managed policy uses one, so the
+    # policy loads and the evaluator refuses the requests the statement could decide.
+    statement = {"Effect": "Allow", "Action": "kms:Decrypt", key: resource}
+    document = {"Version": "2012-10-17", "Statement": [statement]}
+    [parsed] = parse_policy(document, name="p").statements
+    assert parsed.policy_variables
+    assert parsed.resources == (resource,)
+    assert parsed.not_resource is (key == "NotResource")
 
 
 def test_id_is_only_for_resource_based_policies():

@@ -229,8 +229,9 @@ def _check_full_arns(resources: tuple[str, ...], key: str, where: str, kind: Pol
 def _check_variables(resources: tuple[str, ...], key: str, where: str) -> None:
     """Check the policy variables in a Resource or NotResource list (Version 2012-10-17).
 
-    AWS only allows them in the resource part of an ARN, after the fifth colon, so a variable
-    can't stand for the service or the account.
+    AWS's docs only allow them in the resource part of an ARN, after the fifth colon. An AWS
+    managed policy has one in an ARN's account field, so one before the fifth colon loads, and the
+    evaluator refuses the requests its statement could decide. One outside an ARN is refused here.
     """
     for resource in resources:
         if "${" not in resource:
@@ -239,11 +240,9 @@ def _check_variables(resources: tuple[str, ...], key: str, where: str) -> None:
             variables.parse(resource)
         except PolicyError as exc:
             raise type(exc)(f"{where}: '{key}': {exc}") from None
-        before = resource[: resource.index("${")]
-        if not (before.startswith("arn:") and before.count(":") >= 5):
+        if not resource.startswith("arn:"):
             raise PolicyParseError(
-                f"{where}: '{key}' entry {resource!r}: policy variables can only be used in the "
-                "resource part of an ARN, after the fifth colon"
+                f"{where}: '{key}' entry {resource!r}: policy variables can only be used in an ARN"
             )
 
 

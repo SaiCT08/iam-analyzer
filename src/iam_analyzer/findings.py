@@ -422,11 +422,17 @@ def _without_values(account: Account) -> list[Finding]:
 
 def _variables(statement: Statement) -> Iterator[tuple[str, str | None, Condition | None, bool]]:
     """Each policy variable without a default: its key, the element it's in (or its condition),
-    and whether matching nothing makes the statement hold always (True) or never (False)."""
+    and whether matching nothing makes the statement hold always (True) or never (False).
+
+    A pattern with a variable before the ARN's fifth colon is left out. How AWS matches one isn't
+    known, and the evaluator refuses what its statement could decide instead.
+    """
     if not statement.policy_variables:
         return
     element = "NotResource" if statement.not_resource else "Resource"
     for pattern in statement.resources:
+        if variables.before_fifth_colon(variables.parse(pattern)):
+            continue
         for key in _keys_without_defaults(pattern):
             # A Resource pattern that matches nothing covers nothing; a NotResource one excludes
             # nothing, so the statement covers everything.

@@ -23,6 +23,10 @@ A variable whose key has several values matches nothing too, as the simulator sh
 NotResource and condition values (variables_with_several_values). AWS only says "You can't use a
 multivalued condition key as a variable". The analyzer refuses the one case nothing settles: such a
 variable with a default. AWS may treat several values as no value, and then use the default.
+
+In Resource and NotResource, AWS's docs only allow variables after an ARN's fifth colon, but an
+AWS managed policy has one in the account field. A pattern with one before the fifth colon
+(`before_fifth_colon`) isn't filled in: the evaluator refuses what its statement could decide.
 """
 
 import re
@@ -89,6 +93,28 @@ def parse(text: str) -> Template:
 def keys(template: Template) -> list[str]:
     """The condition keys that `template`'s variables read."""
     return [part.key for part in template if isinstance(part, Variable)]
+
+
+def before_fifth_colon(template: Template) -> bool:
+    """Whether a variable, or ${*}, ${?} or ${$}, comes before the fifth colon of the ARN that
+    `template` is, as the account in arn:*:kms:*:${aws:PrincipalAccount}:key/* does.
+
+    AWS's docs say "You can't use a variable to replace parts of the ARN before the fifth colon,
+    such as the service or account", and that ${*}, ${?} and ${$} "can be used in any string where
+    you can use regular policy variables".
+    """
+    colons = 0
+    for part in template:
+        if not isinstance(part, str):
+            return colons < 5
+        colons += part.count(":")
+    return False
+
+
+def as_wildcards(template: Template) -> Pieces:
+    """`template` with each variable, and each ${*}, ${?} and ${$}, as a `*` wildcard: what the
+    pattern could match, whatever they stand for."""
+    return tuple((part, False) if isinstance(part, str) else ("*", False) for part in template)
 
 
 def resolve(template: Template, context: RequestContext) -> Pieces | None:

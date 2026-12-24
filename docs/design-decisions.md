@@ -8,7 +8,8 @@ choice, and the evidence behind each one. The code, the tests and the README poi
   recorded from the simulator, with AWS's answer. The fixtures named below, such as
   `ip_ranges/bare_ipv6_address`, are in [`tests/simulator_fixtures`](../tests/simulator_fixtures).
 
-AWS quotes were checked against the live pages on 2026-11-12.
+AWS quotes were checked against the live pages on 2026-11-12, and the ones about a variable before
+an ARN's fifth colon on 2026-12-24.
 
 ## Principles
 
@@ -85,9 +86,36 @@ analyzer stops and names every such key, so a forgotten `--context` can't quietl
 ## Policy variables
 AWS fills in policy variables such as `${aws:username}` only in a policy with
 `"Version": "2012-10-17"`. Without it, `${...}` is plain text, and the analyzer treats it the same
-way. A variable may only appear in the resource part of an ARN, after the fifth colon, as AWS
-requires, and `${*}`, `${?}` and `${$}` stand for a literal `*`, `?` and `$`.
+way. In `Resource` and `NotResource`, a variable must be inside an ARN. `${*}`, `${?}` and `${$}`
+stand for a literal `*`, `?` and `$`.
 
+- **Judgment call: a variable before an ARN's fifth colon loads, and the requests its statement
+  could decide are refused.**
+  - AWS's docs rule it out: "You can't use a variable to replace parts of the ARN before the fifth
+    colon, such as the service or account"
+    ([policy variables](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_variables.html#policy-vars-resourceelement)).
+    `${*}`, `${?}` and `${$}` count too, since they "can be used in any string where you can use
+    regular policy variables".
+  - AWS's own policy does it. The default version, v2, of the AWS managed policy
+    `arn:aws:iam::aws:policy/aws-service-role/AmazonTimestreamInfluxDBServiceRolePolicy` allows
+    `kms:Decrypt` on `arn:*:kms:*:${aws:PrincipalAccount}:key/*` in its statement
+    `DecryptPluginSecretStatement`. That's the policy as AWS's `GetPolicyVersion` returned it on
+    2026-12-24.
+  - Refusing the whole policy, as the loader did before, would refuse a policy AWS ships. Nothing
+    settles how AWS matches such a pattern either: it might fill the variable in, read it as plain
+    text, or treat the statement as invalid, which the same page's note says an unresolved variable
+    "might" do. So, as with `NotPrincipal`, a statement with one is refused once it could apply to
+    the request.
+  - Whether it could apply is decided with the variable taken to match anything. In `Resource`, the
+    pattern covers what it would with each variable as a `*` wildcard. In `NotResource`, it never
+    rules a request out, since the variable could stand for a value the resource doesn't match.
+    Another `Resource` entry that covers the request doesn't settle it either, since AWS might treat
+    the statement as invalid. The variable's own key isn't needed, and requests the statement can't
+    apply to are answered as usual.
+  - A variable outside an ARN, as in `"Resource": "${aws:username}"`, is still refused when the
+    policy loads. Nothing shows AWS accepting one.
+  - The policy finding for a variable with no value leaves such a pattern out, since it isn't known
+    to match nothing.
 - **A variable with no value matches nothing.** Its key is absent and it has no default, as
   `${aws:username}` has for a role. In `Resource`, the pattern covers no resource. In
   `NotResource`, it excludes nothing, so a Deny with it applies. In a condition value,
@@ -500,6 +528,7 @@ shows it as CAN'T TELL.
 | A role ARN whose name matches a role in the account file only if case is ignored | IAM role names ignore case, and AWS doesn't say whether a role ARN does too |
 | In a `Principal`: a session of the caller's role, an S3 canonical user ID, an IAM unique ID, or a role ARN that matches the caller's role only if case is ignored | The account file doesn't record session names, canonical IDs or unique IDs, and AWS doesn't say whether role names in a principal are case sensitive |
 | `NotPrincipal`, once its statement applies | AWS says which principals it checks depends on the service |
+| A policy variable before an ARN's fifth colon in `Resource` or `NotResource`, once its statement could apply | AWS's docs say a variable can't be used there, but an AWS managed policy uses one, so how AWS matches it isn't known |
 | A trust policy that names the caller directly, when the caller's boundary doesn't allow the request | AWS's trust policy and evaluation logic pages disagree |
 | A short ARN in the `Resource` or `NotResource` of an SCP or a resource-based policy | AWS documents completing one only in identity-based policies |
 | An ARN operator value with fewer than six fields | AWS doesn't say how it matches, and the simulator rejected it |

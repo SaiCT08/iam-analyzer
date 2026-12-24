@@ -3,7 +3,15 @@ import pytest
 from iam_analyzer.context import RequestContext
 from iam_analyzer.errors import MissingContextError, PolicyParseError, UnsupportedPolicyFeature
 from iam_analyzer.matching import match_resource
-from iam_analyzer.variables import Literal, Variable, keys, parse, resolve
+from iam_analyzer.variables import (
+    Literal,
+    Variable,
+    as_wildcards,
+    before_fifth_colon,
+    keys,
+    parse,
+    resolve,
+)
 
 HOME = "arn:aws:s3:::district-staff-files/home/"
 JSMITH = RequestContext.of([("aws:username", "jsmith")], ["aws:PrincipalTag/team"])
@@ -21,6 +29,32 @@ def test_parse_splits_text_variables_and_literals():
 def test_keys_lists_what_the_variables_read():
     template = parse("${aws:username}-${aws:PrincipalTag/team, 'x'}-${*}")
     assert keys(template) == ["aws:username", "aws:PrincipalTag/team"]
+
+
+@pytest.mark.parametrize(
+    "text, before",
+    [
+        ("arn:*:kms:*:${aws:PrincipalAccount}:key/*", True),  # the account field
+        ("arn:aws:s3:${?}::b", True),  # ${*}, ${?} and ${$} count too
+        ("arn:${aws:username}", True),
+        (f"{HOME}${{aws:username}}/*", False),  # the resource part
+        ("arn:aws:iam::111122223333:user/${aws:username}", False),  # just after the fifth colon
+        ("arn:aws:s3:::b/*", False),  # no variable
+    ],
+)
+def test_before_fifth_colon(text, before):
+    assert before_fifth_colon(parse(text)) is before
+
+
+def test_as_wildcards_matches_whatever_the_variables_could_stand_for():
+    pattern = as_wildcards(parse("arn:*:kms:*:${aws:PrincipalAccount}:key/*"))
+    assert match_resource(pattern, "arn:aws:kms:us-east-1:111122223333:key/1234abcd")
+    assert match_resource(pattern, "arn:aws:kms:us-east-1:444455556666:key/1234abcd")
+    assert not match_resource(pattern, "arn:aws:kms:us-east-1:111122223333:alias/app")
+    # ${*} too, which might not be filled in where AWS's docs say no variable goes.
+    assert as_wildcards(parse("arn:aws:s3:${*}::b")) == (
+        ("arn:aws:s3:", False), ("*", False), ("::b", False),
+    )
 
 
 @pytest.mark.parametrize(

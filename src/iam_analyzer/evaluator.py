@@ -49,6 +49,17 @@ NotPrincipal "might validate the account first, then the role, and then the assu
 depending on the service, so whom it leaves out isn't settled. Requests the statement doesn't
 cover are answered as usual.
 
+A statement whose Resource or NotResource has a policy variable before an ARN's fifth colon, such
+as arn:*:kms:*:${aws:PrincipalAccount}:key/*, is refused once it could apply to the request. AWS's
+docs say "You can't use a variable to replace parts of the ARN before the fifth colon, such as the
+service or account", but the AWS managed policy AmazonTimestreamInfluxDBServiceRolePolicy has one
+in the account field, so how AWS matches such a pattern isn't settled. AWS might fill the variable
+in, read it as plain text, or treat the statement as invalid. To tell whether the statement could
+apply, such a pattern is taken to match anything its variables could stand for. In Resource, it
+covers whatever it would with each variable as a * wildcard. In NotResource, it never rules a
+request out, since a variable can always stand for a value the resource doesn't match. Requests the
+statement can't apply to are answered as usual.
+
 s3:ListAllMyBuckets has no resource, so its request is on "*". AWS's own evaluation example
 settles which statements cover it, so it is matched as arn:aws:s3:::, a bucket ARN with an empty
 name (see `_matched_resource`).
@@ -120,13 +131,12 @@ def _applies(statement: Statement, request: Request) -> tuple[bool, PrincipalMat
     action_ok = any(match_action(p, request.action) for p in statement.actions)
     if action_ok == statement.not_action:
         return False, None
+    refused = None
     if statement.resources:  # a trust policy names none: it covers the role it belongs to
-        patterns = _resource_patterns(statement, request.context)
-        resource = _matched_resource(request)
-        resource_ok = any(match_resource(p, resource) for p in patterns)
-        if resource_ok == statement.not_resource:
+        covered, refused = _covers_resource(statement, request)
+        if not covered:
             return False, None
-    found = refused = None
+    found = None
     if statement.not_principal:
         refused = UnsupportedPolicyFeature(NOT_PRINCIPAL_REFUSAL)
     elif statement.principals is not None:
@@ -146,6 +156,41 @@ def _applies(statement: Statement, request: Request) -> tuple[bool, PrincipalMat
     if refused is not None:
         raise refused
     return True, found
+
+
+def _covers_resource(
+    statement: Statement, request: Request
+) -> tuple[bool, UnsupportedPolicyFeature | None]:
+    """Whether the statement's Resource or NotResource covers the request's resource, and the
+    refusal when that rests on a pattern with a policy variable before the ARN's fifth colon.
+
+    Such a pattern could match anything or nothing (see the module docstring), so the resource
+    counts as covered when it could be. In Resource, it is when another pattern covers it, which
+    still leaves the statement unsettled, since AWS might treat it as invalid, or when the pattern
+    covers it with each variable as a * wildcard. In NotResource, it is unless another pattern
+    rules it out.
+    """
+    resource = _matched_resource(request)
+    patterns, unsettled = _resource_patterns(statement, request.context)
+    matched = any(match_resource(p, resource) for p in patterns)
+    if not unsettled:
+        return matched != statement.not_resource, None
+    if statement.not_resource:
+        if matched:
+            return False, None  # ruled out whatever the variables stand for
+        culprit = unsettled[0]
+    else:
+        could = [text for text in unsettled
+                 if match_resource(variables.as_wildcards(variables.parse(text)), resource)]
+        if not (matched or could):
+            return False, None
+        culprit = (could or unsettled)[0]
+    key = "NotResource" if statement.not_resource else "Resource"
+    return True, UnsupportedPolicyFeature(
+        f"'{key}' entry {culprit!r} has a policy variable before the ARN's fifth colon. AWS's docs "
+        "say a variable can't be used there, but an AWS managed policy uses one, so how AWS "
+        "matches it isn't known"
+    )
 
 
 def _matched_resource(request: Request) -> str:
@@ -462,18 +507,25 @@ def _matching(
     return found
 
 
-def _resource_patterns(statement: Statement, context: RequestContext) -> Sequence[Pattern]:
-    """The statement's resource patterns, with any policy variables filled in.
+def _resource_patterns(
+    statement: Statement, context: RequestContext
+) -> tuple[Sequence[Pattern], Sequence[str]]:
+    """The statement's resource patterns, with any policy variables filled in, and apart from them
+    the patterns with a variable before the ARN's fifth colon, as written. Those aren't filled in,
+    so their keys aren't needed.
 
     A pattern with a variable that has no value matches nothing (see `variables`), so it is left
     out: a Resource with only such patterns covers nothing, and a NotResource excludes nothing.
     """
     if not statement.policy_variables:
-        return statement.resources
+        return statement.resources, ()
     templates = [variables.parse(resource) for resource in statement.resources]
-    _require([key for template in templates for key in variables.keys(template)], context)
-    patterns = [variables.resolve(template, context) for template in templates]
-    return [pattern for pattern in patterns if pattern is not None]
+    unsettled = [text for text, template in zip(statement.resources, templates)
+                 if variables.before_fifth_colon(template)]
+    settled = [template for template in templates if not variables.before_fifth_colon(template)]
+    _require([key for template in settled for key in variables.keys(template)], context)
+    patterns = [variables.resolve(template, context) for template in settled]
+    return [pattern for pattern in patterns if pattern is not None], unsettled
 
 
 def _require(keys: Iterable[str], context: RequestContext) -> None:

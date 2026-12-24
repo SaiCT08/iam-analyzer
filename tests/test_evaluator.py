@@ -1104,6 +1104,95 @@ def test_a_not_principal_deny_needs_its_condition_keys():
         with_bucket_policy(get_by(KWONG), [BROAD_S3], tls)
 
 
+# --- A policy variable before an ARN's fifth colon -------------------------------------
+
+# AWS's docs say "You can't use a variable to replace parts of the ARN before the fifth colon, such
+# as the service or account", but the AWS managed policy AmazonTimestreamInfluxDBServiceRolePolicy
+# allows kms:Decrypt on this Resource.
+KMS_KEYS = "arn:*:kms:*:${aws:PrincipalAccount}:key/*"
+APP_ROLES = "arn:aws:iam::${aws:PrincipalAccount}:role/app-*"
+UNSETTLED = (
+    "has a policy variable before the ARN's fifth colon. AWS's docs say a variable can't be used "
+    "there, but an AWS managed policy uses one, so how AWS matches it isn't known"
+)
+IAM = "arn:aws:iam::111122223333"
+
+
+def on_iam(action, resource, *values):
+    context = RequestContext.of([("aws:PrincipalAccount", "111122223333"), *values])
+    return Request(action=action, resource=f"{IAM}:{resource}", context=context)
+
+
+GET_APP_ROLE = on_iam("iam:GetRole", "role/app-billing")
+
+
+def test_a_statement_with_one_is_refused_when_it_could_apply():
+    p = versioned("RoleReader", allow("iam:GetRole", APP_ROLES, sid="AppRoles"))
+    with pytest.raises(UnsupportedPolicyFeature) as exc:
+        check(GET_APP_ROLE, [p])
+    assert str(exc.value) == (
+        f"RoleReader statement 0 (Sid=AppRoles): 'Resource' entry '{APP_ROLES}' {UNSETTLED}"
+    )
+
+
+def test_a_request_the_statement_cant_apply_to_is_answered_as_usual():
+    without_tls = {"Bool": {"aws:SecureTransport": "false"}}
+    deny_app_roles = statement("Deny", Action="iam:GetRole", Resource=APP_ROLES,
+                               Condition=without_tls)
+    p = versioned("p", allow("iam:Get*", "*"), deny_app_roles)
+    # Another action,
+    assert check(on_iam("iam:GetUser", "user/kwong"), [p]).allowed
+    # a resource the pattern can't cover, whatever the variable stands for,
+    assert check(on_iam("iam:GetRole", "role/ops-admin"), [p]).allowed
+    # and a condition that fails.
+    assert check(on_iam("iam:GetRole", "role/app-billing", ("aws:SecureTransport", "true")),
+                 [p]).allowed
+    # When the condition holds, the Deny could apply.
+    plain = on_iam("iam:GetRole", "role/app-billing", ("aws:SecureTransport", "false"))
+    with pytest.raises(UnsupportedPolicyFeature, match="^p statement 1: 'Resource' entry"):
+        check(plain, [p])
+
+
+def test_another_entry_covering_the_request_doesnt_settle_it():
+    # AWS might treat the whole statement as invalid.
+    p = versioned("p", allow("iam:GetRole", [f"{IAM}:role/*", APP_ROLES]))
+    with pytest.raises(UnsupportedPolicyFeature, match=f"'Resource' entry '.*' {UNSETTLED}"):
+        check(on_iam("iam:GetRole", "role/ops-admin"), [p])
+
+
+def test_in_not_resource_it_never_rules_a_request_out():
+    # The variable could stand for a value the resource doesn't match, so the Deny could apply.
+    others = statement("Deny", Action="iam:*", NotResource=[APP_ROLES, f"{IAM}:user/*"])
+    p = versioned("p", allow("iam:*", "*"), others)
+    with pytest.raises(UnsupportedPolicyFeature, match=f"'NotResource' entry '.*' {UNSETTLED}"):
+        check(GET_APP_ROLE, [p])
+    # Another entry rules users out, whatever the variable stands for.
+    assert check(on_iam("iam:GetUser", "user/kwong"), [p]).allowed
+
+
+def test_its_variables_values_arent_needed():
+    # It's taken to match whatever its variables stand for, so the context needn't give them.
+    tables = versioned("Tables", allow("dynamodb:GetItem", "arn:aws:dynamodb:*:${aws:userid}:*"))
+    request = Request(action="dynamodb:GetItem",
+                      resource="arn:aws:dynamodb:us-east-1:111122223333:table/Orders")
+    with pytest.raises(UnsupportedPolicyFeature, match=UNSETTLED):
+        check(request, [tables])
+
+
+def test_the_aws_managed_policys_statement():
+    p = versioned("Decrypt", allow("kms:Decrypt", KMS_KEYS, sid="DecryptPluginSecret"),
+                  allow("secretsmanager:GetSecretValue", "*", sid="GetSecrets"))
+    key = Request(action="kms:Decrypt", resource="arn:aws:kms:us-east-1:111122223333:key/1234abcd")
+    with pytest.raises(UnsupportedPolicyFeature, match=f"'Resource' entry '.*' {UNSETTLED}"):
+        statement_matches(p.statements[0], key)
+    # Evaluating a request on a KMS key is refused first, since key policies aren't evaluated.
+    with pytest.raises(UnsupportedPolicyFeature, match="KMS isn't supported yet"):
+        evaluate(key, [p])
+    # The policy's other statements still answer.
+    secret = Request(action="secretsmanager:GetSecretValue", resource="*")
+    assert [r.statement.sid for r in evaluate(secret, [p]).grants] == ["GetSecrets"]
+
+
 # --- Which Allows grant an allowed request ---------------------------------------------
 
 GRADEBOOK_ONLY = policy("GradebookOnly", allow("s3:*", "arn:aws:s3:::district-gradebook-app/*",

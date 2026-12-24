@@ -143,7 +143,7 @@ iam-analyzer report --account examples/accounts/district.json \
   thing and the simulator does another, and the analyzer follows the documentation. In 7, the
   analyzer refuses a case that AWS answered, because AWS's documentation doesn't settle it. See
   [the simulator check](docs/simulator-check.md).
-- **Tests.** 1,527 tests, including an offline replay of every simulator fixture, golden copies
+- **Tests.** 1,546 tests, including an offline replay of every simulator fixture, golden copies
   of both example reports, and a run of every `check` example in this README. They run on Python
   3.11, 3.12 and 3.13 on every push and pull request, without AWS access.
 - **Where AWS's docs disagree.** The simulator check and a review of AWS's documentation turned up
@@ -196,6 +196,10 @@ policies (SCPs)**, **S3 bucket policies** and **role trust policies**:
 Not supported yet (see [every refusal](docs/design-decisions.md#every-refusal)):
 - `NotPrincipal` is refused, with a clear error, when its statement applies to the request. Other
   requests on the same resource are answered as usual.
+- A policy variable before an ARN's fifth colon, such as
+  `arn:*:kms:*:${aws:PrincipalAccount}:key/*`, is refused, with a clear error, when its statement
+  could apply to the request. Other requests are answered as usual (see
+  [Policy variables](#policy-variables-and-the-request-context)).
 - Resource-based policies other than S3 bucket policies and role trust policies. Another service's
   resource can only be described as having none.
 - Cross-account requests, KMS keys, and requests by SAML or OIDC users are refused.
@@ -765,7 +769,14 @@ the same:
 - In a `Bool` value, a variable isn't filled in. The value stays as written, so it matches
   nothing.
 
-As AWS requires, a variable can only appear in the resource part of an ARN, after the fifth colon.
+AWS's docs say a variable can only appear in the resource part of an ARN, after the fifth colon. A
+variable outside an ARN, as in `"Resource": "${aws:username}"`, is refused when the policy loads.
+One before the fifth colon loads, because an AWS managed policy has one:
+`AmazonTimestreamInfluxDBServiceRolePolicy` allows `kms:Decrypt` on
+`arn:*:kms:*:${aws:PrincipalAccount}:key/*`. AWS doesn't say how such a pattern matches, so the
+analyzer refuses the requests that statement could apply to, taking the variable to match anything,
+and answers the rest as usual.
+
 Without `"Version": "2012-10-17"`, AWS treats `${...}` as plain text, and so does the analyzer.
 
 ### Conditions
