@@ -135,6 +135,26 @@ iam-analyzer report --account examples/accounts/district.json \
   --org examples/organizations/district.json --framework examples/frameworks/district.json
 ```
 
+## How it works
+
+A request is checked against each layer of policy: identity policies, the permissions boundary, each
+SCP level and the resource's own policy. **Match:** keep the statements whose action, resource,
+principal and conditions fit the request. **Deny:** any matching Deny wins. **Allow:** every SCP
+level and a role's trust policy must allow it, and so must the identity policies and the boundary,
+unless the resource's policy grants it, depending on whom it names. Otherwise it's an implicit deny.
+
+- [`evaluator.py`](src/iam_analyzer/evaluator.py) runs the three steps above.
+- [`matching.py`](src/iam_analyzer/matching.py) matches `*` and `?` in actions and resource ARNs.
+- [`conditions.py`](src/iam_analyzer/conditions.py) checks conditions against the request context.
+- [`variables.py`](src/iam_analyzer/variables.py) fills in policy variables from the request.
+- [`loader.py`](src/iam_analyzer/loader.py) reads policy JSON and refuses what AWS wouldn't save.
+- [`account.py`](src/iam_analyzer/account.py) reads an account file: its users, groups and roles.
+- [`organization.py`](src/iam_analyzer/organization.py) reads an organization file and its SCPs.
+- [`resources.py`](src/iam_analyzer/resources.py) decides which resource a request needs described.
+- [`compliance.py`](src/iam_analyzer/compliance.py) runs a framework's checks against an account.
+- [`report.py`](src/iam_analyzer/report.py) prints a compliance report as Markdown or JSON.
+- [`cli.py`](src/iam_analyzer/cli.py) parses the command line and prints the results.
+
 ## How it's checked
 
 - **Against AWS's own evaluator.** In 121 cases, the analyzer and AWS's IAM policy simulator
