@@ -1,23 +1,28 @@
 # AWS doc findings
 
-These are the places where AWS's own documentation contradicts itself, or doesn't match what AWS's
-IAM policy simulator (`iam:SimulateCustomPolicy`) did. They turned up while building the analyzer
-and checking it against the simulator.
-- **Sources:** [the simulator check](simulator-check.md), [the documentation review](aws-review.md)
+These are the places where AWS's own documentation contradicts itself, doesn't match what AWS's IAM
+policy simulator (`iam:SimulateCustomPolicy`) did, or doesn't match a policy AWS itself ships. They
+turned up while building the analyzer and checking it against the simulator and against every AWS
+managed policy.
+- **Sources:** [the simulator check](simulator-check.md),
+  [the managed policy check](managed-policy-check.md), [the documentation review](aws-review.md)
   and [the design decisions](design-decisions.md), which say what the analyzer does about each one.
-- **Checked:** every quote below was found on the live page on 2026-11-12. The
-  [Since updated](#since-updated) section covers what that check turned up.
+- **Checked:** every quote in entries 1 to 15 was found on the live page on 2026-11-12, and entry
+  16's on 2026-12-24. The [Since updated](#since-updated) section covers what the first check turned
+  up.
 - **Evidence:** the simulator's answers are fixtures in
   [`tests/simulator_fixtures`](../tests/simulator_fixtures), named here by group and case, with the
   request ID AWS returned for the `SimulateCustomPolicy` call. They were recorded on 2026-10-25 and
-  2026-10-26.
+  2026-10-26. Entry 16's evidence is an AWS managed policy, as AWS's IAM API returned it on
+  2026-12-24.
 - **Simulator limits are kept apart.** Where AWS's documentation is clear and the simulator is the
   one that's off, the case is listed under
   [Simulator limits](#simulator-limits-not-doc-problems), not as a doc problem.
 
 Each entry starts with how strong it is. A **contradiction** means two passages can't both be
 right. **Doesn't match** means the documentation, read plainly, says something the simulator didn't
-do. **Ambiguous** means the text can be read in a way that fits, but it doesn't say so.
+do, or that a policy AWS ships doesn't follow. **Ambiguous** means the text can be read in a way
+that fits, but it doesn't say so.
 
 | # | Finding | Kind |
 |---|---|---|
@@ -36,6 +41,7 @@ do. **Ambiguous** means the text can be read in a way that fits, but it doesn't 
 | 13 | [Context keys left out of a simulation](#13-context-keys-left-out-of-a-simulation) | doesn't match, as a general rule |
 | 14 | [`EvalResourceName`](#14-evalresourcename) | doesn't match |
 | 15 | [Resource-based policies and IAM roles in the simulator](#15-resource-based-policies-and-iam-roles-in-the-simulator) | ambiguous |
+| 16 | [A policy variable before an ARN's fifth colon](#16-a-policy-variable-before-an-arns-fifth-colon) | doesn't match, in AWS's own policy |
 
 ## Pages that contradict each other
 
@@ -311,9 +317,39 @@ the resource asked about. The simulator returned the resource asked about.
   - `calibration_role_callers/bucket_policy_denies_everyone`: explicitly denied, request
     `55f70a02-ac74-4dca-847c-9e84cd655d73`.
 
+## A page that AWS's own policy doesn't follow
+
+### 16. A policy variable before an ARN's fifth colon
+**Doesn't match, in AWS's own policy.** The policy variables page says a variable can't replace the
+parts of an ARN before the fifth colon, and an AWS managed policy puts one in the account field.
+- **Page:** [Variables and tags, Resource element](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_variables.html#policy-vars-resourceelement):
+  "You can use a policy variable in the Resource element, but only in the resource portion of the
+  ARN. This portion of the ARN appears after the fifth colon (:). You can't use a variable to
+  replace parts of the ARN before the fifth colon, such as the service or account."
+- **AWS's own policy:**
+  `arn:aws:iam::aws:policy/aws-service-role/AmazonTimestreamInfluxDBServiceRolePolicy`, version
+  `v2`, created 2026-07-20. Its statement `DecryptPluginSecretStatement` allows `kms:Decrypt` on
+  `"Resource": "arn:*:kms:*:${aws:PrincipalAccount}:key/*"`. The variable is the ARN's account
+  field, before the fifth colon.
+- **Checked with AWS:** on 2026-12-24, `aws iam get-policy` gave `v2` as the policy's default
+  version, and `aws iam get-policy-version` for `v2` returned the statement with that `Resource`.
+  AWS's [reference page for the policy](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AmazonTimestreamInfluxDBServiceRolePolicy.html)
+  shows the same version, "v2 (default)", with the same statement.
+- **How it turned up:** it was the only policy of the 1,733 in the
+  [managed policy check](managed-policy-check.md) that the loader refused, and it's the only
+  statement among them with a variable before an ARN's fifth colon.
+- **What the analyzer does:** the policy loads. A request that statement could apply to is refused,
+  with the variable taken to match anything, and other requests are answered as usual (see
+  [design decisions](design-decisions.md#policy-variables)). For this statement, those are requests
+  for `kms:Decrypt` on a KMS key, which the analyzer refuses anyway, since it doesn't evaluate key
+  policies.
+- **Not overstated:** the policy shows that AWS ships a policy its docs say can't be written, not
+  what AWS does with the variable. AWS might fill it in, read it as plain text, or treat the
+  statement as invalid, and the simulator wasn't asked.
+
 ## Since updated
-No quoted sentence has changed since it was recorded: every one was on its live page on
-2026-11-12.
+No quoted sentence in entries 1 to 15 has changed since it was recorded: every one was on its live
+page on 2026-11-12.
 
 One mismatch recorded on 2026-10-25 no longer holds against today's page, so it isn't counted above:
 - **Then:** [IAM policy testing with the IAM policy simulator](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_testing-policies.html)

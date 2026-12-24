@@ -3,10 +3,12 @@
 This page records the rules the analyzer follows where AWS's documentation leaves room for a
 choice, and the evidence behind each one. The code, the tests and the README point here for them.
 - [AWS doc findings](aws-doc-findings.md) lists the places where AWS's documentation contradicts
-  itself or doesn't match what AWS's IAM policy simulator did.
+  itself, or doesn't match what AWS's IAM policy simulator did or a policy AWS ships.
 - [Checking the analyzer against AWS's IAM policy simulator](simulator-check.md) has every case
   recorded from the simulator, with AWS's answer. The fixtures named below, such as
   `ip_ranges/bare_ipv6_address`, are in [`tests/simulator_fixtures`](../tests/simulator_fixtures).
+- [Checking the analyzer against every AWS managed policy](managed-policy-check.md) loads every
+  AWS managed policy with the analyzer's loader.
 
 AWS quotes were checked against the live pages on 2026-11-12, and the ones about a variable before
 an ARN's fifth colon on 2026-12-24.
@@ -100,7 +102,9 @@ stand for a literal `*`, `?` and `$`.
     `arn:aws:iam::aws:policy/aws-service-role/AmazonTimestreamInfluxDBServiceRolePolicy` allows
     `kms:Decrypt` on `arn:*:kms:*:${aws:PrincipalAccount}:key/*` in its statement
     `DecryptPluginSecretStatement`. That's the policy as AWS's `GetPolicyVersion` returned it on
-    2026-12-24.
+    2026-12-24. The [managed policy check](managed-policy-check.md) found it, and
+    [AWS doc findings, entry 16](aws-doc-findings.md#16-a-policy-variable-before-an-arns-fifth-colon)
+    records the conflict.
   - Refusing the whole policy, as the loader did before, would refuse a policy AWS ships. Nothing
     settles how AWS matches such a pattern either: it might fill the variable in, read it as plain
     text, or treat the statement as invalid, which the same page's note says an unresolved variable

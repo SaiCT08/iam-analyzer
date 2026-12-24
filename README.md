@@ -143,12 +143,16 @@ iam-analyzer report --account examples/accounts/district.json \
   thing and the simulator does another, and the analyzer follows the documentation. In 7, the
   analyzer refuses a case that AWS answered, because AWS's documentation doesn't settle it. See
   [the simulator check](docs/simulator-check.md).
-- **Tests.** 1,546 tests, including an offline replay of every simulator fixture, golden copies
+- **Against every AWS managed policy.** The loader reads all 1,733 policy files in
+  [MAMIP](https://github.com/z0ph/MAMIP)'s copy of AWS's managed policies, as of 2026-12-24. That
+  shows it accepts every policy AWS ships, not that it evaluates them the way AWS does. See
+  [the managed policy check](docs/managed-policy-check.md).
+- **Tests.** 1,561 tests, including an offline replay of every simulator fixture, golden copies
   of both example reports, and a run of every `check` example in this README. They run on Python
   3.11, 3.12 and 3.13 on every push and pull request, without AWS access.
-- **Where AWS's docs disagree.** The simulator check and a review of AWS's documentation turned up
-  15 places where the documentation contradicts itself or doesn't match what the simulator did:
-  [AWS doc findings](docs/aws-doc-findings.md).
+- **Where AWS's docs disagree.** The simulator check, the managed policy check and a review of
+  AWS's documentation turned up 16 places where the documentation contradicts itself, or doesn't
+  match what the simulator did or a policy AWS ships: [AWS doc findings](docs/aws-doc-findings.md).
 - **Why it does what it does.** Every judgment call and every refusal, with its evidence:
   [design decisions](docs/design-decisions.md).
 

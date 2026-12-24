@@ -24,5 +24,6 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# So the tests can import simulator_check, which isn't part of the installed package.
+# So the tests can import simulator_check and managed_policy_check, which aren't part of the
+# installed package.
 pythonpath = ["."]
